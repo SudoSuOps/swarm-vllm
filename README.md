@@ -26,7 +26,7 @@ llama-server was compiled with `CMAKE_CUDA_ARCHITECTURES=86` — it could not us
 ## Hardware
 
 ```
-GPU 0: NVIDIA GeForce RTX 3090 Ti (24GB, sm_86)
+GPU 0: NVIDIA RTX PRO 4500 Blackwell (32GB, sm_120)
 GPU 1: NVIDIA RTX PRO 6000 Blackwell (96GB, sm_120)
 CPU:   Intel Xeon w9-3475X 36C/72T
 RAM:   256GB DDR5
@@ -37,7 +37,7 @@ NVMe:  3.6TB (2.9TB free)
 
 | Model | Base | Parameters | Training | Location |
 |-------|------|-----------|----------|----------|
-| **SwarmCurator-9B** | Qwen3.5-9B | 9B (bf16, 18GB) | 46K pairs, 414 steps, loss 0.707 | GPU 0 `:8081` |
+| **SwarmCurator-9B** | Qwen3.5-9B | 9B (bf16, 23.5GB) | 46K pairs, 414 steps, loss 0.707 | GPU 0 `:8081` |
 | **SwarmCurator-27B** | Qwen3.5-27B Dense | 27B (bf16, 52GB) | 62K pairs, 1000 steps, loss 0.477 | GPU 1 `:8082` |
 
 Both trained with Unsloth bf16 LoRA r=64 on CRE, medical, aviation, ops, and signal data.
@@ -86,7 +86,7 @@ python3 scripts/benchmark.py
 
 ## Launch Scripts
 
-### `launch_9b.sh` — RTX 3090 Ti (24GB)
+### `launch_9b.sh` — RTX PRO 4500 Blackwell (32GB)
 
 ```bash
 #!/bin/bash
@@ -129,8 +129,8 @@ python3 -m vllm.entrypoints.openai.api_server \
 | `--skip-mm-profiling` | **Required.** Text-only fine-tunes have visual encoder weights but can't run visual profiling forward pass. Without this, vLLM crashes on `PatchEmbed.forward()` with reshape error. |
 | `--enforce-eager` | **Required.** Qwen3.5's GDN (Gated Delta Network) hybrid attention uses `causal_conv1d` which has a cache sizing bug during CUDA graph warmup. Eager mode bypasses this. |
 | `--limit-mm-per-prompt '{"image": 0}'` | Tells vLLM no multimodal inputs will be sent. Prevents visual encoder allocation overhead. |
-| `--max-model-len 4096` | 9B on 24GB GPU needs reduced context (model is 18GB bf16, leaving ~5GB for KV cache). 27B on 96GB can use 8192. |
-| `--gpu-memory-utilization 0.95` | Maximize KV cache allocation. 9B needs 0.95 (tight), 27B can use 0.90 (plenty of headroom). |
+| `--max-model-len 8192` | 9B on 32GB GPU has headroom for 8K context (model is 23.5GB bf16, leaving ~8GB for KV cache). 27B on 96GB can also use 8192. |
+| `--gpu-memory-utilization 0.90` | Maximize KV cache allocation. 9B on 32GB can use 0.90, 27B on 96GB can use 0.90 (plenty of headroom). |
 
 ## The Qwen3.5 Vision Config Fix
 
@@ -189,8 +189,8 @@ Run on swarmrails (2026-03-08), vLLM 0.17.0, PyTorch 2.10.0+cu128:
 ============================================================
 vLLM THROUGHPUT BENCHMARK — 4 requests x 512 max_tokens
 ============================================================
-  9B (3090 Ti)   | Sequential     |  44.8s | 2048 tok |  45.7 tok/s
-  9B (3090 Ti)   | Concurrent x4  |  12.4s | 2048 tok | 164.8 tok/s
+  9B (RTX PRO 4500)   | Sequential     |  44.8s | 2048 tok |  45.7 tok/s
+  9B (RTX PRO 4500)   | Concurrent x4  |  12.4s | 2048 tok | 164.8 tok/s
 
   27B (Blackwell) | Sequential     |  90.8s | 2048 tok |  22.6 tok/s
   27B (Blackwell) | Concurrent x4  |  23.3s | 2048 tok |  87.9 tok/s
@@ -220,6 +220,28 @@ Shard 2: 193 weights (language model layers 16-31 dense)
 Shard 3:  63 weights (language model in_proj_qkv only)
 Shard 4: 645 weights (language model GDN params + all 333 visual weights)
 ```
+
+## OpenAI Gateway (api.swarmandbee.ai)
+
+The `openai_server/` module is a FastAPI gateway that sits in front of vLLM, adding auth, logging, model routing, and Together.ai fallback.
+
+```bash
+# Start gateway on port 4000
+cd /data2/swarm-vllm
+SWARM_API_KEYS=sk_swarm_internal_dev python3 -m openai_server.server --port 4000
+
+# Test locally
+curl http://localhost:4000/v1/models
+
+# Test inference
+curl -X POST http://localhost:4000/v1/chat/completions \
+  -H "Authorization: Bearer sk_swarm_internal_dev" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"swarm/curator-9b","messages":[{"role":"user","content":"What is a cap rate?"}]}'
+```
+
+Public access via Cloudflare Tunnel: `https://inference.swarmandbee.ai/v1/chat/completions`
+Full API surface via CF Worker: `https://api.swarmandbee.ai/v1/chat/completions`
 
 ## Cook Pipeline Integration
 

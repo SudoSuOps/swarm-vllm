@@ -1,5 +1,5 @@
 #!/bin/bash
-# SwarmCurator-9B on RTX 3090 Ti (24GB, sm_86)
+# SwarmCurator-9B on RTX PRO 4500 Blackwell (32GB, sm_120)
 # vLLM 0.17.0 — OpenAI-compatible API on :8081
 
 set -euo pipefail
